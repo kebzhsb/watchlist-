@@ -13,7 +13,7 @@ input[type=password],input[type=search],select{width:100%}
 button{cursor:pointer;margin:.6rem .3rem 0 0}
 button.on{background:var(--a);color:var(--bg);border-color:var(--a)}
 article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.7rem;margin:.5rem 0}
-article p{margin:.25rem 0;font-size:.9rem}a{color:var(--a)}.m{color:var(--mut);font-size:.85rem}
+article{display:flex;gap:.7rem}article img{width:72px;height:108px;object-fit:cover;border-radius:4px;flex:none}#mine label{display:inline-block;font-weight:400;margin:.2rem .8rem .2rem 0}article p{margin:.25rem 0;font-size:.9rem}a{color:var(--a)}.m{color:var(--mut);font-size:.85rem}
 </style></head><body>
 <h1>Ma watchlist en streaming 🇫🇷</h1>
 <label for="key">Clé API TMDB (ou jeton d’accès)</label>
@@ -25,23 +25,30 @@ article p{margin:.25rem 0;font-size:.9rem}a{color:var(--a)}.m{color:var(--mut);f
 <p id="st" class="m" aria-live="polite"></p>
 <label for="type">Type d’offre</label>
 <select id="type"><option value="sub">Abonnement ou gratuit</option><option value="rent">Location</option><option value="buy">Achat</option><option value="all">Tous les films</option></select>
+<label for="sort">Trier par</label><select id="sort"><option value="short">Durée : du plus court au plus long</option><option value="note">Meilleure note</option><option value="az">Titre</option></select>
+<details id="det"><summary>Mes abonnements</summary><div id="mine"></div></details>
 <div id="chips"></div>
+<label for="col">Ma collection (export CSV de CLZ Movies, facultatif)</label><input id="col" type="file" accept=".csv,.txt">
+<p id="cst" class="m"></p>
+<button id="rnd">🎲 Surprends-moi</button><div id="pick"></div>
 <label for="q">Chercher un titre</label><input id="q" type="search">
 <div id="list"></div>
 <p class="m">Disponibilités fournies par JustWatch via TMDB. Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB.</p>
 <script>
 const $=i=>document.getElementById(i);
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-let films=[],res=[],plat='',busy=false;
+let films=[],res=[],plat='',busy=false,mine=[],owned=[],when='',shown=[];
+const load=(k,d)=>{try{return JSON.parse(store.get(k))||d}catch(e){return d}};
+const norm=t=>(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 $('key').value=store.get('tmdbKey')||'';
 try{films=JSON.parse(store.get('films'))||[]}catch(e){}
 if(films.length)$('st').textContent=films.length+' films en mémoire. Appuie sur Vérifier.';
 
-function parseCSV(t){
+function parseCSV(t,sep=','){
 const rows=[];let row=[],c='',q=false;
 for(let i=0;i<t.length;i++){const x=t[i];
 if(q){if(x=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=x}
-else if(x=='"')q=true;else if(x==','){row.push(c);c=''}
+else if(x=='"')q=true;else if(x==sep){row.push(c);c=''}
 else if(x=='\n'){row.push(c.replace(/\r$/,''));rows.push(row);row=[];c=''}else c+=x}
 if(c||row.length){row.push(c);rows.push(row)}
 return rows}
@@ -52,7 +59,7 @@ const rows=parseCSV((await f.text()).replace(/^\uFEFF/,''));
 const h=rows.shift()||[],n=h.indexOf('Name'),y=h.indexOf('Year');
 if(n<0){$('st').textContent='Ce n’est pas un watchlist.csv de Letterboxd (colonne Name absente).';return}
 films=rows.filter(r=>r[n]).map(r=>({name:r[n],year:r[y]||''}));
-store.set('films',JSON.stringify(films));res=[];render();
+store.set('films',JSON.stringify(films));res=[];store.set('res','[]');$('pick').textContent='';render();
 $('st').textContent=films.length+' films importés.'};
 
 async function api(path,params={},essai=0){
@@ -70,9 +77,10 @@ if(!r.length)r=(await api('/search/movie',{query:f.name,language:'fr-FR'})).resu
 .filter(m=>!f.year||Math.abs(parseInt(m.release_date)-f.year)<=1);
 const m=r.find(x=>[x.title,x.original_title].some(t=>t.toLowerCase()==f.name.toLowerCase()))||r[0];
 if(!m)return{...f,missing:true,sub:[],rent:[],buy:[]};
-const p=(await api('/movie/'+m.id+'/watch/providers')).results.FR||{};
+const d=await api('/movie/'+m.id,{language:'fr-FR',append_to_response:'watch/providers'});
+const p=d['watch/providers'].results.FR||{};
 const names=(...k)=>[...new Set(k.flatMap(x=>(p[x]||[]).map(v=>v.provider_name)))];
-return{...f,title:m.title,link:p.link,sub:names('flatrate','free','ads'),rent:names('rent'),buy:names('buy')}}
+return{...f,title:m.title,orig:m.original_title,poster:m.poster_path,run:d.runtime||0,note:d.vote_count?d.vote_average:0,link:p.link,sub:names('flatrate','free','ads'),rent:names('rent'),buy:names('buy')}}
 
 $('go').onclick=async()=>{
 if(busy)return;
@@ -83,28 +91,54 @@ const worker=async()=>{while(i<films.length){const f=films[i++];
 try{res.push(await check(f))}catch(e){fail++;last=e.message;if(/refusée/.test(last))i=films.length}
 $('st').textContent=++done+' / '+films.length;if(done%10==0)render()}};
 await Promise.all([1,2,3,4,5].map(worker));
-busy=false;render();
+busy=false;when=new Date().toLocaleString('fr-FR');if(res.length){store.set('res',JSON.stringify(res));store.set('when',when)}render();
 $('st').textContent=res.length+' films vérifiés à '+new Date().toLocaleTimeString('fr-FR')+(fail?' · '+fail+' en erreur ('+last+')':'')};
 
 function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function card(f,parent){
+const a=el('article','',parent);
+if(f.poster){const i=el('img','',a);i.src='https://image.tmdb.org/t/p/w154'+f.poster;i.alt='';i.loading='lazy'}
+const d=el('div','',a);
+el('strong',(f.title||f.name)+(f.year?' ('+f.year+')':''),d);
+if(f.missing){el('p','Introuvable sur TMDB.',d);return}
+el('p',(f.run?Math.floor(f.run/60)+' h '+String(f.run%60).padStart(2,'0'):'Durée inconnue')+(f.note?' · ★ '+f.note.toFixed(1)+'/10':''),d);
+if([f.name,f.title,f.orig].some(t=>norm(t)&&owned.includes(norm(t))))el('p','📀 Dans ta collection',d);
+[['Inclus',f.sub],['Location',f.rent],['Achat',f.buy]].forEach(([l,v])=>v.length&&el('p',l+' : '+v.join(', '),d));
+if(!f.sub.length&&!f.rent.length&&!f.buy.length)el('p','Aucune offre en France pour le moment.',d);
+if(f.link){const l=el('a','Voir le détail',el('p','',d));l.href=f.link;l.target='_blank';l.rel='noopener'}}
 function render(){
-const t=$('type').value,q=$('q').value.toLowerCase();
-const count={};if(t!='all')res.forEach(f=>f[t].forEach(p=>count[p]=(count[p]||0)+1));
+const t=$('type').value,q=$('q').value.toLowerCase(),s=$('sort').value;
+$('mine').textContent='';
+[...new Set([...mine,...res.flatMap(f=>f.sub)])].sort().forEach(p=>{
+const l=el('label','',$('mine')),c=el('input','',l);c.type='checkbox';c.checked=mine.includes(p);l.append(' '+p);
+c.onchange=()=>{mine=c.checked?[...mine,p]:mine.filter(x=>x!=p);store.set('mine',JSON.stringify(mine));plat='';render()}});
+const offers=f=>t=='sub'&&mine.length?f.sub.filter(p=>mine.includes(p)):f[t];
+const count={};if(t!='all')res.forEach(f=>offers(f).forEach(p=>count[p]=(count[p]||0)+1));
 if(!count[plat])plat='';
 $('chips').textContent='';
 Object.entries(count).sort((a,b)=>b[1]-a[1]).forEach(([p,n])=>{
 const b=el('button',p+' ('+n+')',$('chips'));if(p==plat)b.className='on';
 b.onclick=()=>{plat=plat==p?'':p;render()}});
+const name=f=>f.title||f.name;
+shown=res.filter(f=>(t=='all'||(plat?offers(f).includes(plat):offers(f).length))&&(f.name+' '+(f.title||'')).toLowerCase().includes(q))
+.sort((a,b)=>(s=='short'?(a.run||1e9)-(b.run||1e9):s=='note'?(b.note||0)-(a.note||0):0)||name(a).localeCompare(name(b),'fr'));
 $('list').textContent='';
-const shown=res.filter(f=>(t=='all'||(plat?f[t].includes(plat):f[t].length))&&(f.name+' '+(f.title||'')).toLowerCase().includes(q))
-.sort((a,b)=>(a.title||a.name).localeCompare(b.title||b.name,'fr'));
 if(res.length)el('p',shown.length+' film(s)',$('list'));
-shown.forEach(f=>{
-const a=el('article','',$('list'));
-el('strong',(f.title||f.name)+(f.year?' ('+f.year+')':''),a);
-if(f.missing){el('p','Introuvable sur TMDB.',a);return}
-[['Inclus',f.sub],['Location',f.rent],['Achat',f.buy]].forEach(([l,v])=>v.length&&el('p',l+' : '+v.join(', '),a));
-if(!f.sub.length&&!f.rent.length&&!f.buy.length)el('p','Aucune offre en France pour le moment.',a);
-if(f.link){const l=el('a','Voir le détail',el('p','',a));l.href=f.link;l.target='_blank';l.rel='noopener'}})}
-$('type').onchange=$('q').oninput=render;
+shown.forEach(f=>card(f,$('list')))}
+$('type').onchange=$('sort').onchange=()=>{plat='';$('pick').textContent='';render()};
+$('q').oninput=render;
+$('rnd').onclick=()=>{$('pick').textContent='';
+if(!shown.length){el('p','Aucun film à tirer au sort avec ces filtres.',$('pick'));return}
+card(shown[Math.floor(Math.random()*shown.length)],$('pick'))};
+$('col').onchange=async e=>{const file=e.target.files[0];if(!file)return;
+const txt=(await file.text()).replace(/^\uFEFF/,''),first=txt.split('\n')[0];
+const sep=[';','\t',','].find(x=>first.includes(x))||',';
+const rows=parseCSV(txt,sep),h=(rows.shift()||[]).map(x=>x.trim().toLowerCase());
+const cols=h.map((x,i)=>['title','titre','original title','titre original'].includes(x)?i:-1).filter(i=>i>=0);
+if(!cols.length){$('cst').textContent='Colonne « Title » ou « Titre » introuvable.';return}
+owned=rows.flatMap(r=>cols.map(i=>norm(r[i]))).filter(Boolean);
+store.set('owned',JSON.stringify(owned));$('cst').textContent=rows.length+' lignes de ta collection importées.';render()};
+mine=load('mine',[]);owned=load('owned',[]);res=load('res',[]);
+if(res.length)$('st').textContent=res.length+' films, vérifiés le '+store.get('when');
+render();
 </script></body></html>
