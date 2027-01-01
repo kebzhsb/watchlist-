@@ -23,11 +23,8 @@ article{display:flex;gap:.7rem}article img{width:72px;height:108px;object-fit:co
 <input id="csv" type="file" accept=".csv,text/csv">
 <div><button id="go">Vérifier les disponibilités</button></div>
 <p id="st" class="m" aria-live="polite"></p>
-<label for="type">Type d’offre</label>
-<select id="type"><option value="sub">Abonnement ou gratuit</option><option value="rent">Location</option><option value="buy">Achat</option><option value="all">Tous les films</option></select>
+<label for="type">Afficher</label><select id="type"><option value="all">Tous les films</option><option value="yes">Dans mes services</option><option value="no">Pas dans mes services</option></select>
 <label for="sort">Trier par</label><select id="sort"><option value="short">Durée : du plus court au plus long</option><option value="note">Meilleure note</option><option value="az">Titre</option></select>
-<details id="det"><summary>Mes abonnements</summary><div id="mine"></div></details>
-<div id="chips"></div>
 <label for="col">Ma collection (export CSV de CLZ Movies, facultatif)</label><input id="col" type="file" accept=".csv,.txt">
 <p id="cst" class="m"></p>
 <button id="rnd">🎲 Surprends-moi</button><div id="pick"></div>
@@ -37,7 +34,7 @@ article{display:flex;gap:.7rem}article img{width:72px;height:108px;object-fit:co
 <script>
 const $=i=>document.getElementById(i);
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-let films=[],res=[],plat='',busy=false,mine=[],owned=[],when='',shown=[];
+let films=[],res=[],busy=false,owned=[],when='',shown=[];
 const load=(k,d)=>{try{return JSON.parse(store.get(k))||d}catch(e){return d}};
 const norm=t=>(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 $('key').value=store.get('tmdbKey')||'';
@@ -103,29 +100,21 @@ el('strong',(f.title||f.name)+(f.year?' ('+f.year+')':''),d);
 if(f.missing){el('p','Introuvable sur TMDB.',d);return}
 el('p',(f.run?Math.floor(f.run/60)+' h '+String(f.run%60).padStart(2,'0'):'Durée inconnue')+(f.note?' · ★ '+f.note.toFixed(1)+'/10':''),d);
 if([f.name,f.title,f.orig].some(t=>norm(t)&&owned.includes(norm(t))))el('p','📀 Dans ta collection',d);
-[['Inclus',f.sub],['Location',f.rent],['Achat',f.buy]].forEach(([l,v])=>v.length&&el('p',l+' : '+v.join(', '),d));
+const ok=f.sub.filter(has);
+el('p',ok.length?'✅ Chez toi : '+ok.join(', '):'❌ Pas dans tes services',d);
+[['Autres abonnements',f.sub.filter(p=>!has(p))],['Location',f.rent],['Achat',f.buy]].forEach(([l,v])=>v.length&&el('p',l+' : '+v.join(', '),d));
 if(!f.sub.length&&!f.rent.length&&!f.buy.length)el('p','Aucune offre en France pour le moment.',d);
 if(f.link){const l=el('a','Voir le détail',el('p','',d));l.href=f.link;l.target='_blank';l.rel='noopener'}}
+const has=p=>/^(canal|hbomax|max(amazon|$)|amazonprimevideo|netflix|disney|ocs|cine(ocs|$)|paramount|appletv|tf1)/.test(norm(p));
 function render(){
 const t=$('type').value,q=$('q').value.toLowerCase(),s=$('sort').value;
-$('mine').textContent='';
-[...new Set([...mine,...res.flatMap(f=>f.sub)])].sort().forEach(p=>{
-const l=el('label','',$('mine')),c=el('input','',l);c.type='checkbox';c.checked=mine.includes(p);l.append(' '+p);
-c.onchange=()=>{mine=c.checked?[...mine,p]:mine.filter(x=>x!=p);store.set('mine',JSON.stringify(mine));plat='';render()}});
-const offers=f=>t=='sub'&&mine.length?f.sub.filter(p=>mine.includes(p)):f[t];
-const count={};if(t!='all')res.forEach(f=>offers(f).forEach(p=>count[p]=(count[p]||0)+1));
-if(!count[plat])plat='';
-$('chips').textContent='';
-Object.entries(count).sort((a,b)=>b[1]-a[1]).forEach(([p,n])=>{
-const b=el('button',p+' ('+n+')',$('chips'));if(p==plat)b.className='on';
-b.onclick=()=>{plat=plat==p?'':p;render()}});
 const name=f=>f.title||f.name;
-shown=res.filter(f=>(t=='all'||(plat?offers(f).includes(plat):offers(f).length))&&(f.name+' '+(f.title||'')).toLowerCase().includes(q))
+shown=res.filter(f=>(t=='all'||(t=='yes')==f.sub.some(has))&&(f.name+' '+(f.title||'')).toLowerCase().includes(q))
 .sort((a,b)=>(s=='short'?(a.run||1e9)-(b.run||1e9):s=='note'?(b.note||0)-(a.note||0):0)||name(a).localeCompare(name(b),'fr'));
 $('list').textContent='';
 if(res.length)el('p',shown.length+' film(s)',$('list'));
 shown.forEach(f=>card(f,$('list')))}
-$('type').onchange=$('sort').onchange=()=>{plat='';$('pick').textContent='';render()};
+$('type').onchange=$('sort').onchange=()=>{$('pick').textContent='';render()};
 $('q').oninput=render;
 $('rnd').onclick=()=>{$('pick').textContent='';
 if(!shown.length){el('p','Aucun film à tirer au sort avec ces filtres.',$('pick'));return}
@@ -138,7 +127,7 @@ const cols=h.map((x,i)=>['title','titre','original title','titre original'].incl
 if(!cols.length){$('cst').textContent='Colonne « Title » ou « Titre » introuvable.';return}
 owned=rows.flatMap(r=>cols.map(i=>norm(r[i]))).filter(Boolean);
 store.set('owned',JSON.stringify(owned));$('cst').textContent=rows.length+' lignes de ta collection importées.';render()};
-mine=load('mine',[]);owned=load('owned',[]);res=load('res',[]);
+owned=load('owned',[]);res=load('res',[]);
 if(res.length)$('st').textContent=res.length+' films, vérifiés le '+store.get('when');
 render();
 </script></body></html>
