@@ -69,10 +69,10 @@ if(!r.ok)throw new Error(r.status==401?'Clé TMDB refusée.':'Erreur TMDB '+r.st
 return r.json()}
 
 async function check(f){
-let r=(await api('/search/movie',{query:f.name,primary_release_year:f.year,language:'fr-FR'})).results;
-if(!r.length)r=(await api('/search/movie',{query:f.name,language:'fr-FR'})).results
-.filter(m=>!f.year||Math.abs(parseInt(m.release_date)-f.year)<=1);
-const m=r.find(x=>[x.title,x.original_title].some(t=>t.toLowerCase()==f.name.toLowerCase()))||r[0];
+const find=async y=>(await api('/search/movie',{query:f.name,primary_release_year:y,language:'en-US'})).results;
+const exact=x=>[x.title,x.original_title].some(t=>(t||'').toLowerCase()==f.name.toLowerCase()||(norm(t)&&norm(t)==norm(f.name)));
+const best=l=>l.filter(x=>exact(x)&&(!f.year||Math.abs(parseInt(x.release_date)-f.year)<=1)).sort((a,b)=>b.vote_count-a.vote_count)[0];
+const m=best(await find(f.year))||best(await find(''));
 if(!m)return{...f,missing:true,sub:[],rent:[],buy:[]};
 const d=await api('/movie/'+m.id,{language:'fr-FR',append_to_response:'watch/providers'});
 const p=d['watch/providers'].results.FR||{};
