@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ma watchlist en streaming</title>
+<style>
+:root{color-scheme:light;--bg:#f3f4f6;--card:#fff;--fg:#14181c;--mut:#5a6672;--line:#d3d9df;--a:#0a7a33}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#14181c;--card:#1f262d;--fg:#e8edf2;--mut:#9aabbb;--line:#37434f;--a:#3fd46f}}
+body{margin:0 auto;max-width:40rem;padding:1rem;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}
+h1{font-size:1.5rem;margin:.2em 0}
+label{display:block;margin:.7rem 0 .2rem;font-weight:600}
+input,select,button{box-sizing:border-box;font:inherit;padding:.5rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);max-width:100%}
+input[type=password],input[type=search],select{width:100%}
+button{cursor:pointer;margin:.6rem .3rem 0 0}
+button.on{background:var(--a);color:var(--bg);border-color:var(--a)}
+article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.7rem;margin:.5rem 0}
+article p{margin:.25rem 0;font-size:.9rem}a{color:var(--a)}.m{color:var(--mut);font-size:.85rem}
+</style></head><body>
+<h1>Ma watchlist en streaming 🇫🇷</h1>
+<label for="key">Clé API TMDB (ou jeton d’accès)</label>
+<input id="key" type="password" autocomplete="off">
+<p class="m">Gratuite : crée un compte sur themoviedb.org, puis Paramètres → API.</p>
+<label for="csv">Fichier watchlist.csv</label>
+<input id="csv" type="file" accept=".csv,text/csv">
+<div><button id="go">Vérifier les disponibilités</button></div>
+<p id="st" class="m" aria-live="polite"></p>
+<label for="type">Type d’offre</label>
+<select id="type"><option value="sub">Abonnement ou gratuit</option><option value="rent">Location</option><option value="buy">Achat</option><option value="all">Tous les films</option></select>
+<div id="chips"></div>
+<label for="q">Chercher un titre</label><input id="q" type="search">
+<div id="list"></div>
+<p class="m">Disponibilités fournies par JustWatch via TMDB. Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB.</p>
+<script>
+const $=i=>document.getElementById(i);
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let films=[],res=[],plat='',busy=false;
+$('key').value=store.get('tmdbKey')||'';
+try{films=JSON.parse(store.get('films'))||[]}catch(e){}
+if(films.length)$('st').textContent=films.length+' films en mémoire. Appuie sur Vérifier.';
+
+function parseCSV(t){
+const rows=[];let row=[],c='',q=false;
+for(let i=0;i<t.length;i++){const x=t[i];
+if(q){if(x=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=x}
+else if(x=='"')q=true;else if(x==','){row.push(c);c=''}
+else if(x=='\n'){row.push(c.replace(/\r$/,''));rows.push(row);row=[];c=''}else c+=x}
+if(c||row.length){row.push(c);rows.push(row)}
+return rows}
+
+$('csv').onchange=async e=>{
+const f=e.target.files[0];if(!f)return;
+const rows=parseCSV((await f.text()).replace(/^\uFEFF/,''));
+const h=rows.shift()||[],n=h.indexOf('Name'),y=h.indexOf('Year');
+if(n<0){$('st').textContent='Ce n’est pas un watchlist.csv de Letterboxd (colonne Name absente).';return}
+films=rows.filter(r=>r[n]).map(r=>({name:r[n],year:r[y]||''}));
+store.set('films',JSON.stringify(films));res=[];render();
+$('st').textContent=films.length+' films importés.'};
+
+async function api(path,params={},essai=0){
+const k=$('key').value.trim(),u=new URL('https://api.themoviedb.org/3'+path),o={headers:{}};
+Object.entries(params).forEach(([a,b])=>b&&u.searchParams.set(a,b));
+if(k.length>40)o.headers.Authorization='Bearer '+k;else u.searchParams.set('api_key',k);
+const r=await fetch(u.toString(),o);
+if(r.status==429&&essai<4){await new Promise(s=>setTimeout(s,2000));return api(path,params,essai+1)}
+if(!r.ok)throw new Error(r.status==401?'Clé TMDB refusée.':'Erreur TMDB '+r.status);
+return r.json()}
+
+async function check(f){
+let r=(await api('/search/movie',{query:f.name,primary_release_year:f.year,language:'fr-FR'})).results;
+if(!r.length)r=(await api('/search/movie',{query:f.name,language:'fr-FR'})).results
+.filter(m=>!f.year||Math.abs(parseInt(m.release_date)-f.year)<=1);
+const m=r.find(x=>[x.title,x.original_title].some(t=>t.toLowerCase()==f.name.toLowerCase()))||r[0];
+if(!m)return{...f,missing:true,sub:[],rent:[],buy:[]};
+const p=(await api('/movie/'+m.id+'/watch/providers')).results.FR||{};
+const names=(...k)=>[...new Set(k.flatMap(x=>(p[x]||[]).map(v=>v.provider_name)))];
+return{...f,title:m.title,link:p.link,sub:names('flatrate','free','ads'),rent:names('rent'),buy:names('buy')}}
+
+$('go').onclick=async()=>{
+if(busy)return;
+if(!$('key').value.trim()||!films.length){$('st').textContent='Il faut la clé TMDB et le fichier watchlist.csv.';return}
+busy=true;store.set('tmdbKey',$('key').value.trim());res=[];
+let i=0,done=0,fail=0,last='';
+const worker=async()=>{while(i<films.length){const f=films[i++];
+try{res.push(await check(f))}catch(e){fail++;last=e.message;if(/refusée/.test(last))i=films.length}
+$('st').textContent=++done+' / '+films.length;if(done%10==0)render()}};
+await Promise.all([1,2,3,4,5].map(worker));
+busy=false;render();
+$('st').textContent=res.length+' films vérifiés à '+new Date().toLocaleTimeString('fr-FR')+(fail?' · '+fail+' en erreur ('+last+')':'')};
+
+function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function render(){
+const t=$('type').value,q=$('q').value.toLowerCase();
+const count={};if(t!='all')res.forEach(f=>f[t].forEach(p=>count[p]=(count[p]||0)+1));
+if(!count[plat])plat='';
+$('chips').textContent='';
+Object.entries(count).sort((a,b)=>b[1]-a[1]).forEach(([p,n])=>{
+const b=el('button',p+' ('+n+')',$('chips'));if(p==plat)b.className='on';
+b.onclick=()=>{plat=plat==p?'':p;render()}});
+$('list').textContent='';
+const shown=res.filter(f=>(t=='all'||(plat?f[t].includes(plat):f[t].length))&&(f.name+' '+(f.title||'')).toLowerCase().includes(q))
+.sort((a,b)=>(a.title||a.name).localeCompare(b.title||b.name,'fr'));
+if(res.length)el('p',shown.length+' film(s)',$('list'));
+shown.forEach(f=>{
+const a=el('article','',$('list'));
+el('strong',(f.title||f.name)+(f.year?' ('+f.year+')':''),a);
+if(f.missing){el('p','Introuvable sur TMDB.',a);return}
+[['Inclus',f.sub],['Location',f.rent],['Achat',f.buy]].forEach(([l,v])=>v.length&&el('p',l+' : '+v.join(', '),a));
+if(!f.sub.length&&!f.rent.length&&!f.buy.length)el('p','Aucune offre en France pour le moment.',a);
+if(f.link){const l=el('a','Voir le détail',el('p','',a));l.href=f.link;l.target='_blank';l.rel='noopener'}})}
+$('type').onchange=$('q').oninput=render;
+</script></body></html>
